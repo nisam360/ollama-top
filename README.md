@@ -103,6 +103,9 @@ address otop prints on startup and in the dashboard header). The ollama
 child process always stays on `127.0.0.1`; only the otop proxy is
 exposed, so monitoring and access stay unified.
 
+With `--host`, otop also keeps listening on `127.0.0.1`, so local tools
+such as `ollama ls` work without setting `OLLAMA_HOST`.
+
 > ⚠️ **There is no authentication.** Anyone who can reach the port can
 > use your ollama and view the dashboard and logs. Only use `--host` /
 > `--host-all` on trusted networks.

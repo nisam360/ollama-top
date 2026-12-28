@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -14,6 +15,37 @@ from .core import (Hardware, LogTap, ModelCache, Monitor, lan_ip,
                    wait_for_port)
 from .dashboard import Dashboard
 from .proxy import create_app
+
+
+LOOPBACK = "127.0.0.1"
+
+
+def bind_sockets(host: str, port: int) -> list:
+    """Bind the proxy's listening sockets.
+
+    When exposed on one specific LAN address, also listen on loopback so
+    local clients (e.g. the ``ollama`` CLI) keep working on the default
+    address. Loopback is best-effort: if something else already owns it,
+    carry on with the requested host only.
+    """
+    hosts = [host]
+    if host not in (LOOPBACK, "localhost", "0.0.0.0", "::", "::1"):
+        hosts.append(LOOPBACK)
+    socks = []
+    for h in hosts:
+        s = socket.socket(socket.AF_INET6 if ":" in h else socket.AF_INET)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind((h, port))
+        except OSError as exc:
+            s.close()
+            if h == host:
+                for other in socks:
+                    other.close()
+                sys.exit(f"otop cannot listen on {h}:{port}: {exc}")
+            continue
+        socks.append(s)
+    return socks
 
 
 def spawn_ollama(port: int, tap: LogTap):
@@ -88,6 +120,9 @@ def main(argv=None) -> None:
     else:
         public_host = "127.0.0.1"
 
+    # Bind before spawning ollama so a port clash exits cleanly.
+    socks = bind_sockets(public_host, args.public_port)
+
     upstream = f"http://127.0.0.1:{args.internal_port}"
     tap = LogTap()
     proc = None
@@ -103,7 +138,8 @@ def main(argv=None) -> None:
     app = create_app(mon, tap, upstream, hw=hw, cache=cache)
     server = uvicorn.Server(uvicorn.Config(
         app, host=public_host, port=args.public_port, log_level="warning"))
-    threading.Thread(target=server.run, daemon=True).start()
+    threading.Thread(target=server.run, kwargs={"sockets": socks},
+                     daemon=True).start()
 
     shown_host = (lan_ip() if public_host in ("0.0.0.0", "::")
                   else public_host)
