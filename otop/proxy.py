@@ -15,6 +15,11 @@ HOP_BY_HOP = {
     "transfer-encoding", "upgrade", "accept-encoding",
 }
 
+# Native Ollama endpoints whose responses are NDJSON streams by default.
+STREAM_BY_DEFAULT = {
+    "api/chat", "api/generate", "api/pull", "api/push", "api/create",
+}
+
 
 def create_app(mon, tap, upstream: str, hw=None, cache=None) -> FastAPI:
     client = httpx.AsyncClient(
@@ -131,7 +136,13 @@ def create_app(mon, tap, upstream: str, hw=None, cache=None) -> FastAPI:
             try:
                 payload = json.loads(body)
                 model = payload.get("model") or ""
-                stream_wanted = bool(payload.get("stream"))
+                # Ollama's native endpoints stream unless the client sends
+                # "stream": false; the ollama CLI omits the field. The
+                # OpenAI-compatible /v1 endpoints stream only on request.
+                if path in STREAM_BY_DEFAULT:
+                    stream_wanted = payload.get("stream") is not False
+                else:
+                    stream_wanted = bool(payload.get("stream"))
             except Exception:
                 pass
 
